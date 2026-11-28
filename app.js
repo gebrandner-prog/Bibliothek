@@ -618,17 +618,23 @@ const GEMINI_KEY_STORE = "bibliothek-gemini-key";
 const GEMINI_MODEL_STORE = "bibliothek-gemini-model";
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 
-/** Passendes, schnelles Gemini-Modell suchen (Namen ändern sich mit der Zeit) */
-async function pickGeminiModel(key) {
+/** Passende, schnelle Gemini-Modelle suchen – als Rangliste, damit bei Überlastung
+    automatisch auf ein anderes ausgewichen werden kann (Namen ändern sich mit der Zeit) */
+async function pickGeminiModels(key) {
   const res = await fetchWithTimeout(`${GEMINI_API}/models?pageSize=200&key=${encodeURIComponent(key)}`, 10000);
   if (res.status === 400 || res.status === 403) throw new Error("Der Schlüssel wird von Google nicht akzeptiert.");
   if (!res.ok) throw new Error("Google antwortet nicht (" + res.status + ").");
   const models = ((await res.json()).models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
     .map(m => m.name.replace(/^models\//, ""))
-    .filter(n => /flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp/.test(n));
-  const pref = ["gemini-flash-latest", "gemini-flash-lite-latest"];
-  return pref.find(p => models.includes(p)) || models.sort().reverse()[0] || "gemini-flash-latest";
+    .filter(n => /flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp|native/.test(n));
+  const rank = n => n === "gemini-flash-latest" ? 0 : n === "gemini-flash-lite-latest" ? 1 : /preview/.test(n) ? 3 : 2;
+  const sorted = models.sort((x, y) => rank(x) - rank(y) || y.localeCompare(x, "en", { numeric: true }));
+  return sorted.length ? sorted.slice(0, 6) : ["gemini-flash-latest"];
+}
+function storedModels() {
+  try { const l = JSON.parse(localStorage.getItem(GEMINI_MODEL_STORE)); if (Array.isArray(l) && l.length) return l; } catch (_) {}
+  return null;
 }
 
 /** Foto verkleinern (spart Zeit und Datenvolumen) → JPEG als Base64 */
@@ -648,12 +654,13 @@ function shrinkImage(file, max = 1200) {
   });
 }
 
-// fetchWithTimeout kann kein POST – eigene Variante für die Bildanfrage
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function geminiRequest(base64) {
   const key = localStorage.getItem(GEMINI_KEY_STORE);
   if (!key) throw new Error("NOKEY");
-  let model = localStorage.getItem(GEMINI_MODEL_STORE);
-  if (!model) { model = await pickGeminiModel(key); localStorage.setItem(GEMINI_MODEL_STORE, model); }
+  let models = storedModels();
+  if (!models) { models = await pickGeminiModels(key); localStorage.setItem(GEMINI_MODEL_STORE, JSON.stringify(models)); }
   const prompt = `Das Foto zeigt ein Buch, eine Hörbuch-CD oder dessen Cover bzw. Buchrücken.
 Lies die Angaben ab und antworte NUR mit JSON in genau dieser Form:
 {"title":"","subtitle":"","authors":[""],"publisher":"","isbn":"","format":"buch","language":"","series":"","series_no":"","category":""}
@@ -661,25 +668,40 @@ Regeln: Titel so schreiben wie auf dem Cover, aber in normaler Groß-/Kleinschre
 "format" ist "buch" oder "hoerbuch". "isbn" nur, wenn eine ISBN-Nummer lesbar ist.
 "category" ist genau eine aus: ${CATEGORIES.join(", ")}.
 Unbekanntes leer lassen. Ist kein Buch erkennbar, "title" leer lassen.`;
-  const c = new AbortController(); const t = setTimeout(() => c.abort(), 45000);
-  let res;
-  try {
-    res = await fetch(`${GEMINI_API}/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-      method: "POST", signal: c.signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
-      }),
-    });
-  } catch (e) { throw new Error("Keine Antwort von Google (Internet?)."); }
-  finally { clearTimeout(t); }
-  if (res.status === 404) { localStorage.removeItem(GEMINI_MODEL_STORE); throw new Error("Modell nicht verfügbar – bitte noch einmal versuchen."); }
-  if (res.status === 429) throw new Error("Zu viele Anfragen an Google – kurz warten und erneut versuchen.");
-  if (!res.ok) throw new Error("Google meldet einen Fehler (" + res.status + ").");
-  const j = await res.json();
-  const text = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
-  try { return JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }
-  catch (_) { throw new Error("Die Antwort der KI war unverständlich."); }
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
+    generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+  });
+
+  let lastStatus = 0;
+  // Jedes Modell bis zu 2x versuchen; bei Überlastung (503 u. ä.) kurz warten, dann das nächste Modell
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const c = new AbortController(); const t = setTimeout(() => c.abort(), 45000);
+      let res;
+      try {
+        res = await fetch(`${GEMINI_API}/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          { method: "POST", signal: c.signal, headers: { "Content-Type": "application/json" }, body });
+      } catch (e) { lastStatus = -1; await sleep(1200); continue; }
+      finally { clearTimeout(t); }
+      lastStatus = res.status;
+      if (res.ok) {
+        // funktionierendes Modell nach vorne
+        localStorage.setItem(GEMINI_MODEL_STORE, JSON.stringify([model, ...models.filter(m => m !== model)]));
+        const j = await res.json();
+        const text = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+        try { return JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }
+        catch (_) { throw new Error("Die Antwort der KI war unverständlich – bitte noch einmal fotografieren."); }
+      }
+      if (res.status === 400 || res.status === 403) throw new Error("Google lehnt den Schlüssel ab – unter „Mehr“ prüfen.");
+      if (res.status === 404 || res.status === 429) break;          // gleich nächstes Modell
+      await sleep(attempt ? 2500 : 1200);                            // 500/503/504: kurz warten
+    }
+  }
+  if (lastStatus === 404) localStorage.removeItem(GEMINI_MODEL_STORE);
+  if (lastStatus === 429) throw new Error("Tageslimit bei Google erreicht – später noch einmal versuchen.");
+  if (lastStatus === -1) throw new Error("Keine Antwort von Google (Internet?).");
+  throw new Error("Google ist gerade überlastet – bitte in einer Minute noch einmal versuchen.");
 }
 
 /** ISBN zu Titel/Autor suchen: zuerst DNB, dann Open Library */
@@ -1091,7 +1113,7 @@ function wireUi() {
   $("#photo-input").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) handleCoverPhoto(f); };
   const showGeminiState = () => {
     const k = localStorage.getItem(GEMINI_KEY_STORE);
-    $("#gemini-status").textContent = k ? `✓ Schlüssel gespeichert (…${k.slice(-4)})` + (localStorage.getItem(GEMINI_MODEL_STORE) ? ` · Modell ${localStorage.getItem(GEMINI_MODEL_STORE)}` : "") : "Noch kein Schlüssel eingetragen.";
+    $("#gemini-status").textContent = k ? `✓ Schlüssel gespeichert (…${k.slice(-4)})` + (storedModels() ? ` · Modell ${storedModels()[0]}` : "") : "Noch kein Schlüssel eingetragen.";
   };
   showGeminiState();
   $("#btn-gemini-save").onclick = async () => {
@@ -1099,9 +1121,9 @@ function wireUi() {
     if (!key) { localStorage.removeItem(GEMINI_KEY_STORE); localStorage.removeItem(GEMINI_MODEL_STORE); showGeminiState(); return; }
     $("#gemini-status").textContent = "Prüfe Schlüssel …";
     try {
-      const model = await pickGeminiModel(key);
+      const models = await pickGeminiModels(key);
       localStorage.setItem(GEMINI_KEY_STORE, key);
-      localStorage.setItem(GEMINI_MODEL_STORE, model);
+      localStorage.setItem(GEMINI_MODEL_STORE, JSON.stringify(models));
       $("#gemini-key").value = "";
       showGeminiState();
     } catch (e) { $("#gemini-status").textContent = "✗ " + e.message; }
