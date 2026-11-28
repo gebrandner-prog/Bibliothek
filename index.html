@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
@@ -22,15 +22,16 @@
     <img src="icon.svg" alt="" class="login-logo">
     <h1>Bibliothek</h1>
     <p class="muted">Bitte melde dich an.</p>
-    <form id="login-form" autocomplete="on">
+    <form id="login-form" autocomplete="on" method="post" action="#">
       <label>E-Mail
-        <input type="email" id="login-email" autocomplete="username" required>
+        <input type="email" id="login-email" name="email" autocomplete="username" autocapitalize="off" required>
       </label>
       <label>Passwort
-        <input type="password" id="login-pass" autocomplete="current-password" required>
+        <input type="password" id="login-pass" name="password" autocomplete="current-password" required>
       </label>
-      <button type="submit" class="btn primary wide">Anmelden</button>
+      <button type="submit" class="btn primary wide big-btn">Anmelden</button>
       <p id="login-error" class="error"></p>
+      <p class="muted small login-tip">Tipp für Face ID: Beim ersten Anmelden „Passwort sichern“ wählen. Danach tippst du ins E-Mail-Feld, wählst oben über der Tastatur deinen Eintrag – Face ID füllt den Rest. Die App bleibt danach angemeldet.</p>
     </form>
   </div>
 </section>
@@ -49,7 +50,11 @@
   <!-- ---------- Bestand ---------- -->
   <main id="view-list" class="view">
     <div class="search-wrap">
-      <input type="search" id="q" placeholder="Titel, Autor, Serie, ISBN …" autocomplete="off" enterkeyhint="search">
+      <input type="search" id="q" placeholder="Suchen: Titel, Autor, Serie …" autocomplete="off" enterkeyhint="search">
+      <button id="btn-filter" class="filter-btn" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        <span id="filter-count" class="hidden"></span>
+      </button>
     </div>
 
     <div class="chips" id="loc-chips">
@@ -59,7 +64,7 @@
       <button class="chip" data-loc="audible">Audible</button>
     </div>
 
-    <div class="filters">
+    <div class="filters hidden" id="filters">
       <select id="f-format" aria-label="Format">
         <option value="">Alle Formate</option>
         <option value="buch">Bücher</option>
@@ -206,35 +211,51 @@
 
 <!-- ================= Detail / Bearbeiten ================= -->
 <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
-  <div class="sheet-backdrop" data-close></div>
   <div class="sheet-panel">
-    <div class="sheet-head">
-      <button class="link" data-close>Abbrechen</button>
+    <header class="sheet-head">
+      <button class="back-btn" id="btn-back" aria-label="Zurück">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Zurück</span>
+      </button>
       <strong id="sheet-title">Buch</strong>
-      <button class="link bold" id="btn-save">Sichern</button>
-    </div>
+      <button class="head-btn" id="btn-edit">Bearbeiten</button>
+    </header>
+
     <div class="sheet-body">
       <div id="dup-warning" class="warning hidden"></div>
 
-      <div class="detail-top">
-        <div id="sheet-cover" class="cover big"></div>
-        <div class="detail-quick">
-          <label>Standort</label>
-          <div class="seg" id="seg-loc">
-            <button data-v="wohnzimmer">Wohnzimmer</button>
-            <button data-v="abstellraum">Abstellraum</button>
-            <button data-v="audible">Audible</button>
+      <!-- Ansicht -->
+      <section id="detail-view">
+        <div class="hero">
+          <div id="sheet-cover" class="cover big"></div>
+          <div class="hero-text">
+            <h2 id="d-title"></h2>
+            <p id="d-sub" class="muted"></p>
+            <p id="d-author"></p>
+            <p id="d-series" class="muted small"></p>
           </div>
-          <label>Status</label>
-          <div class="seg" id="seg-status">
-            <button data-v="ungelesen">Ungelesen</button>
-            <button data-v="lese_gerade">Lese gerade</button>
-            <button data-v="gelesen">Gelesen</button>
-          </div>
+        </div>
+      </section>
+
+      <div class="quick">
+        <div class="quick-label">Wo steht es?</div>
+        <div class="seg big" id="seg-loc">
+          <button data-v="wohnzimmer">Wohnzimmer</button>
+          <button data-v="abstellraum">Abstellraum</button>
+          <button data-v="audible">Audible</button>
+        </div>
+        <div class="quick-label">Gelesen?</div>
+        <div class="seg big" id="seg-status">
+          <button data-v="ungelesen">Noch nicht</button>
+          <button data-v="lese_gerade">Lese gerade</button>
+          <button data-v="gelesen">Gelesen</button>
         </div>
       </div>
 
-      <form id="book-form" class="form">
+      <dl id="d-facts" class="facts"></dl>
+
+      <!-- Bearbeiten -->
+      <form id="book-form" class="form hidden">
         <label>Titel *<input name="title" required></label>
         <label>Untertitel<input name="subtitle"></label>
         <label>Autor(en)<input name="authors" placeholder="Vorname Nachname; …"></label>
@@ -265,19 +286,24 @@
         <label>Verliehen an<input name="lent_to" placeholder="leer = nicht verliehen"></label>
         <label>Notizen<textarea name="notes" rows="3"></textarea></label>
         <label>Cover-Adresse (URL)<input name="cover_url" inputmode="url"></label>
+        <button type="button" id="btn-delete" class="btn danger wide hidden">Aus der Bibliothek löschen</button>
       </form>
 
-      <button id="btn-delete" class="btn danger wide hidden">Aus der Bibliothek löschen</button>
       <p id="sheet-meta" class="muted small center"></p>
     </div>
+
+    <footer id="sheet-actions" class="sheet-actions hidden">
+      <button class="btn" id="btn-cancel">Abbrechen</button>
+      <button class="btn primary" id="btn-save">Sichern</button>
+    </footer>
   </div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js"></script>
+<script src="config.js?v=3"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

@@ -92,7 +92,8 @@ function cleanRow(b) {
 
 /* ---------- 2. Speicher ---------- */
 const CFG = window.BIBLIOTHEK_CONFIG || {};
-const DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
+// Demo-Modus: ohne Zugangsdaten – oder lokal zum Testen mit ?demo in der Adresse
+const DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey) || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]demo/.test(location.search));
 
 const LocalStore = {
   key: "bibliothek-demo-v1",
@@ -299,37 +300,99 @@ function renderList() {
 }
 
 /* ---------- 5. Detailblatt ---------- */
-let editing = null; // { id?, isNew, data }
+// Zwei Zustände: "view" (ansehen, Standort/Status mit einem Tipp ändern) und "edit" (alle Felder)
+let editing = null; // { id?, isNew, data, mode }
 
 function openSheet(data, isNew) {
-  editing = { id: data.id, isNew, data: { ...data } };
-  const f = $("#book-form");
-  f.reset();
-  for (const k of COLUMNS) if (f.elements[k]) f.elements[k].value = data[k] ?? "";
-  if (!data.category) f.elements.category.value = "";
+  editing = { id: data.id, isNew, data: { ...data }, mode: isNew ? "edit" : "view" };
   setSeg("#seg-loc", data.location || $("#default-loc").value);
   setSeg("#seg-status", data.status || "ungelesen");
-  $("#sheet-title").textContent = isNew ? "Neues Buch" : "Buch";
-  $("#btn-delete").classList.toggle("hidden", isNew);
-  updateFormatFields();
-  $("#sheet-cover").outerHTML = coverHTML({ ...data, title: data.title || "?" }, true).replace('<div class="cover', '<div id="sheet-cover" class="cover');
-  const src = { dnb: "Deutsche Nationalbibliothek", openlibrary: "Open Library", google: "Google Books", audible: "Audible", hand: "von Hand" }[data.source] || "";
-  $("#sheet-meta").textContent = [src && "Daten: " + src, data.created_at && "erfasst am " + new Date(data.created_at).toLocaleDateString("de-AT")].filter(Boolean).join(" · ");
-
   const dups = isNew ? findDuplicates(data) : [];
   const w = $("#dup-warning");
   if (dups.length) {
     w.innerHTML = "<b>Hast du schon:</b><br>" + dups.map(d => `${esc(d.title)} – ${esc(FORMAT_LABEL[d.format])}, ${esc(LOC_LABEL[d.location])}`).join("<br>");
     w.classList.remove("hidden");
   } else w.classList.add("hidden");
-
-  $("#sheet").classList.remove("hidden");
+  renderSheet();
+  if ($("#sheet").classList.contains("hidden")) {
+    $("#sheet").classList.remove("hidden");
+    document.body.classList.add("sheet-open");
+    // Eintrag im Verlauf: so schließt auch die Wisch-Geste „zurück“ das Blatt
+    history.pushState({ sheet: true }, "");
+  }
   $(".sheet-body").scrollTop = 0;
 }
-function closeSheet() { $("#sheet").classList.add("hidden"); editing = null; }
+
+function renderSheet() {
+  const d = editing.data, edit = editing.mode === "edit";
+  $("#sheet-title").textContent = editing.isNew ? "Neues Buch" : edit ? "Bearbeiten" : "";
+  $("#btn-edit").classList.toggle("hidden", edit);
+  $("#detail-view").classList.toggle("hidden", edit && editing.isNew);
+  $("#d-facts").classList.toggle("hidden", edit);
+  $("#book-form").classList.toggle("hidden", !edit);
+  $("#sheet-actions").classList.toggle("hidden", !edit);
+  $("#btn-delete").classList.toggle("hidden", editing.isNew);
+
+  $("#sheet-cover").outerHTML = coverHTML({ ...d, title: d.title || "?" }, true).replace('<div class="cover', '<div id="sheet-cover" class="cover');
+  $("#d-title").textContent = d.title || "";
+  $("#d-sub").textContent = d.subtitle && d.subtitle !== "Roman" ? d.subtitle : "";
+  $("#d-author").textContent = d.authors || "Autor unbekannt";
+  $("#d-series").textContent = d.series ? `${d.series}${d.series_no ? " · Band " + d.series_no : ""}` : "";
+
+  const facts = [
+    ["Kategorie", d.category], ["Format", FORMAT_LABEL[d.format]],
+    ["Sprecher", d.narrators], ["Verlag", d.publisher], ["Jahr", d.year],
+    ["Seiten", d.format !== "hoerbuch" && d.pages],
+    ["Länge", d.duration_min && `${Math.floor(d.duration_min / 60)} Std. ${d.duration_min % 60} Min.`],
+    ["ISBN", d.isbn], ["Verliehen an", d.lent_to], ["Notizen", d.notes],
+  ].filter(([, v]) => v);
+  $("#d-facts").innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+
+  if (edit) {
+    const f = $("#book-form");
+    f.reset();
+    for (const k of COLUMNS) if (f.elements[k]) f.elements[k].value = d[k] ?? "";
+    if (!d.category) f.elements.category.value = "";
+    updateFormatFields();
+  }
+  const src = { dnb: "Deutsche Nationalbibliothek", openlibrary: "Open Library", google: "Google Books", audible: "Audible", hand: "von Hand" }[d.source] || "";
+  $("#sheet-meta").textContent = [src && "Daten: " + src, d.created_at && "erfasst am " + new Date(d.created_at).toLocaleDateString("de-AT")].filter(Boolean).join(" · ");
+}
+
+/** Blatt schließen – über den Verlauf, damit „zurück“ und der Knopf dasselbe tun */
+function closeSheet() {
+  if ($("#sheet").classList.contains("hidden")) return;
+  if (history.state && history.state.sheet) history.back();
+  else hideSheet();
+}
+function hideSheet() {
+  $("#sheet").classList.add("hidden");
+  document.body.classList.remove("sheet-open");
+  editing = null;
+}
+window.addEventListener("popstate", () => { if (!$("#sheet").classList.contains("hidden")) hideSheet(); });
+
+function backOrCancel() {
+  if (editing && editing.mode === "edit" && !editing.isNew) { editing.mode = "view"; renderSheet(); return; }
+  closeSheet();
+}
 
 function setSeg(sel, v) { $$(sel + " button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); }
 function getSeg(sel) { return $(sel + " button.on")?.dataset.v; }
+
+/** Standort/Status in der Ansicht: sofort speichern, ohne „Sichern“ */
+async function quickChange(field, value) {
+  if (!editing) return;
+  editing.data[field] = value;
+  if (editing.isNew || editing.mode === "edit") return;
+  try {
+    const row = await store.update(editing.id, { ...editing.data });
+    books[books.findIndex(b => b.id === row.id)] = row;
+    editing.data = { ...row };
+    renderList();
+    toast(field === "location" ? `→ ${LOC_LABEL[value]}` : `Status: ${STATUS_LABEL[value]}`);
+  } catch (e) { toast(dbError(e)); }
+}
 
 function updateFormatFields() {
   const audio = $('#book-form [name="format"]').value === "hoerbuch";
@@ -351,12 +414,14 @@ async function saveSheet() {
       const row = await store.insert({ ...data, source: data.source || "hand" });
       books.push(row); addRecent(row);
       toast("Gespeichert: " + row.title);
+      closeSheet();
     } else {
       const row = await store.update(editing.id, data);
       books[books.findIndex(b => b.id === row.id)] = row;
+      editing.data = { ...row }; editing.mode = "view"; renderSheet();
       toast("Änderungen gespeichert");
     }
-    closeSheet(); renderList();
+    renderList();
   } catch (e) { toast(dbError(e)); }
 }
 
@@ -981,8 +1046,16 @@ function wireUi() {
     $$("#loc-chips .chip").forEach(x => x.classList.toggle("active", x === c));
     filt.loc = c.dataset.loc; renderList();
   });
+  const updateFilterCount = () => {
+    const n = ["format", "category", "status"].filter(k => filt[k]).length;
+    $("#filter-count").textContent = n; $("#filter-count").classList.toggle("hidden", !n);
+  };
   for (const [id, key] of [["#f-format", "format"], ["#f-category", "category"], ["#f-status", "status"], ["#f-sort", "sort"]])
-    $(id).onchange = e => { filt[key] = e.target.value; renderList(); };
+    $(id).onchange = e => { filt[key] = e.target.value; updateFilterCount(); renderList(); };
+  $("#btn-filter").onclick = () => {
+    const open = $("#filters").classList.toggle("hidden") === false;
+    $("#btn-filter").setAttribute("aria-expanded", open);
+  };
 
   const openFromList = e => {
     const li = e.target.closest(".book"); if (!li) return;
@@ -992,10 +1065,15 @@ function wireUi() {
   $("#book-list").onclick = openFromList;
   $("#recent-list").onclick = openFromList;
 
-  $$("[data-close]").forEach(b => b.onclick = closeSheet);
+  $("#btn-back").onclick = backOrCancel;
+  $("#btn-cancel").onclick = backOrCancel;
+  $("#btn-edit").onclick = () => { editing.mode = "edit"; renderSheet(); };
   $("#btn-save").onclick = saveSheet;
   $("#btn-delete").onclick = deleteCurrent;
-  $$("#seg-loc button, #seg-status button").forEach(b => b.onclick = () => setSeg("#" + b.parentElement.id, b.dataset.v));
+  $$("#seg-loc button, #seg-status button").forEach(b => b.onclick = () => {
+    setSeg("#" + b.parentElement.id, b.dataset.v);
+    quickChange(b.parentElement.id === "seg-loc" ? "location" : "status", b.dataset.v);
+  });
   $('#book-form [name="format"]').onchange = updateFormatFields;
   $("#book-form").onsubmit = e => { e.preventDefault(); saveSheet(); };
 
