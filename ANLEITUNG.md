@@ -84,6 +84,6 @@ Falls Audible die Anmeldung irgendwann nicht mehr akzeptiert: `~/.audible/biblio
 
 ## Gut zu wissen
 
-- Das Gratis-Supabase-Projekt **pausiert nach 7 Tagen ohne Nutzung**. Daten bleiben erhalten; im Supabase-Dashboard „Restore project“ klicken. (Ein automatischer Wachhalter kann später ergänzt werden.)
+- **Wachhalter:** Das Gratis-Supabase-Projekt würde nach 7 Tagen ohne Nutzung pausieren. Ein GitHub-Ablauf (`.github/workflows/wachhalter.yml`) fragt deshalb alle 3 Tage die Datenbank an und hält einmal im Monat auch das Repo aktiv. Läufe ansehen: github.com/gebrandner-prog/Bibliothek → **Actions → Wachhalter**. Falls GitHub eine Mail „workflow failed“ schickt: Supabase-Dashboard öffnen und ggf. „Restore project“ klicken.
 - Buchdaten kommen von der Deutschen Nationalbibliothek, ergänzend Open Library und Google Books. Cover von Amazon/Open Library/Google.
 - Nicht gefundene ISBNs landen bei der Schnellerfassung unter „Gerade erfasst“ und können durch Antippen von Hand ergänzt werden.
