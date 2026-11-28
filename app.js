@@ -414,13 +414,22 @@ async function fetchWithTimeout(url, ms = 8000) {
 function cleanText(s) { return String(s || "").replace(/[\u0080-\u009f]/g, "").replace(/\s+/g, " ").replace(/\s*[\/:;,.]\s*$/, "").trim(); }
 function flipName(n) { n = cleanText(n); const m = n.match(/^([^,]+),\s*(.+)$/); return m ? `${m[2]} ${m[1]}` : n; }
 
+/** Hörbuch erkennen: Umfang, Inhaltstyp, Medium, Untertitel und Verlag zusammen ansehen */
+function isAudioRecord(text) {
+  return /\bCDs?\b|Audio|MP3|Hörbuch|Hörverl|Hörspiel|gesprochenes Wort|\bmin\b/i.test(text || "");
+}
+
 async function lookupDNB(isbn) {
-  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${isbn}&recordSchema=MARC21-xml&maximumRecords=1`;
+  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${isbn}&recordSchema=MARC21-xml&maximumRecords=10`;
   const res = await fetchWithTimeout(url);
   if (!res.ok) return null;
   const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
-  const rec = xml.getElementsByTagNameNS("*", "record")[1] || xml.getElementsByTagNameNS("*", "record")[0];
-  if (!rec || !rec.getElementsByTagNameNS("*", "datafield").length) return null;
+  // Die Suche liefert manchmal zuerst einen anderen Band – den Datensatz mit genau dieser ISBN nehmen
+  const recs = [...xml.getElementsByTagNameNS("*", "record")].filter(r => r.getAttribute("type") === "Bibliographic");
+  const hasIsbn = r => [...r.getElementsByTagNameNS("*", "datafield")].filter(d => d.getAttribute("tag") === "020")
+    .some(d => [...d.getElementsByTagNameNS("*", "subfield")].some(sf => sf.getAttribute("code") === "a" && isbnFromCode(sf.textContent) === isbn));
+  const rec = recs.find(hasIsbn) || null;
+  if (!rec) return null;
   const fields = tag => [...rec.getElementsByTagNameNS("*", "datafield")].filter(d => d.getAttribute("tag") === tag);
   const sub = (df, code) => [...df.getElementsByTagNameNS("*", "subfield")].filter(s => s.getAttribute("code") === code).map(s => s.textContent);
   const first = (tag, code) => { for (const f of fields(tag)) { const v = sub(f, code)[0]; if (v) return cleanText(v); } return ""; };
@@ -435,7 +444,7 @@ async function lookupDNB(isbn) {
   }
   const narrators = fields("700").filter(f => /nrt|spk/.test(sub(f, "4").join(" "))).map(f => flipName(sub(f, "a")[0] || ""));
   const extent = [...fields("300")].map(f => sub(f, "a").join(" ")).join(" ");
-  const isAudio = /\bCD|Audio|MP3|Hörbuch/i.test(extent) || /Hörbuch/i.test(first("245", "b"));
+  const isAudio = isAudioRecord([extent, first("336", "a"), first("337", "a"), first("245", "b"), first("264", "b")].join(" ")) || /Hörbuch/i.test(first("245", "b"));
   const genres = [
     ...fields("655").map(f => sub(f, "a")[0]),
     ...fields("650").map(f => sub(f, "a")[0]),
@@ -537,6 +546,151 @@ async function lookupIsbn(isbn) {
   }
   merged.category = categorize(merged);
   return merged;
+}
+
+/* ---------- 6b. Cover-Foto erkennen (Gemini) ---------- */
+const GEMINI_KEY_STORE = "bibliothek-gemini-key";
+const GEMINI_MODEL_STORE = "bibliothek-gemini-model";
+const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
+
+/** Passendes, schnelles Gemini-Modell suchen (Namen ändern sich mit der Zeit) */
+async function pickGeminiModel(key) {
+  const res = await fetchWithTimeout(`${GEMINI_API}/models?pageSize=200&key=${encodeURIComponent(key)}`, 10000);
+  if (res.status === 400 || res.status === 403) throw new Error("Der Schlüssel wird von Google nicht akzeptiert.");
+  if (!res.ok) throw new Error("Google antwortet nicht (" + res.status + ").");
+  const models = ((await res.json()).models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map(m => m.name.replace(/^models\//, ""))
+    .filter(n => /flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp/.test(n));
+  const pref = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+  return pref.find(p => models.includes(p)) || models.sort().reverse()[0] || "gemini-flash-latest";
+}
+
+/** Foto verkleinern (spart Zeit und Datenvolumen) → JPEG als Base64 */
+function shrinkImage(file, max = 1200) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+    };
+    img.onerror = () => reject(new Error("Foto konnte nicht gelesen werden."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// fetchWithTimeout kann kein POST – eigene Variante für die Bildanfrage
+async function geminiRequest(base64) {
+  const key = localStorage.getItem(GEMINI_KEY_STORE);
+  if (!key) throw new Error("NOKEY");
+  let model = localStorage.getItem(GEMINI_MODEL_STORE);
+  if (!model) { model = await pickGeminiModel(key); localStorage.setItem(GEMINI_MODEL_STORE, model); }
+  const prompt = `Das Foto zeigt ein Buch, eine Hörbuch-CD oder dessen Cover bzw. Buchrücken.
+Lies die Angaben ab und antworte NUR mit JSON in genau dieser Form:
+{"title":"","subtitle":"","authors":[""],"publisher":"","isbn":"","format":"buch","language":"","series":"","series_no":"","category":""}
+Regeln: Titel so schreiben wie auf dem Cover, aber in normaler Groß-/Kleinschreibung.
+"format" ist "buch" oder "hoerbuch". "isbn" nur, wenn eine ISBN-Nummer lesbar ist.
+"category" ist genau eine aus: ${CATEGORIES.join(", ")}.
+Unbekanntes leer lassen. Ist kein Buch erkennbar, "title" leer lassen.`;
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), 45000);
+  let res;
+  try {
+    res = await fetch(`${GEMINI_API}/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: "POST", signal: c.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+      }),
+    });
+  } catch (e) { throw new Error("Keine Antwort von Google (Internet?)."); }
+  finally { clearTimeout(t); }
+  if (res.status === 404) { localStorage.removeItem(GEMINI_MODEL_STORE); throw new Error("Modell nicht verfügbar – bitte noch einmal versuchen."); }
+  if (res.status === 429) throw new Error("Zu viele Anfragen an Google – kurz warten und erneut versuchen.");
+  if (!res.ok) throw new Error("Google meldet einen Fehler (" + res.status + ").");
+  const j = await res.json();
+  const text = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+  try { return JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }
+  catch (_) { throw new Error("Die Antwort der KI war unverständlich."); }
+}
+
+/** ISBN zu Titel/Autor suchen: zuerst DNB, dann Open Library */
+async function findIsbnByTitle(title, author, wantAudio = false) {
+  const tk = titleKey(title);
+  const last = lastNames(author)[0] || "";
+  try {
+    const q = `tit="${title.replace(/"/g, "")}"` + (last ? ` and per=${last}` : "");
+    const res = await fetchWithTimeout(`https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=${encodeURIComponent(q)}&recordSchema=MARC21-xml&maximumRecords=15`);
+    if (res.ok) {
+      const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+      const recs = [...xml.getElementsByTagNameNS("*", "record")].filter(r => r.getAttribute("type") === "Bibliographic");
+      let fallback = null;
+      for (const r of recs) {
+        const df = tag => [...r.getElementsByTagNameNS("*", "datafield")].filter(d => d.getAttribute("tag") === tag);
+        const sub = (d, code) => [...d.getElementsByTagNameNS("*", "subfield")].filter(s => s.getAttribute("code") === code).map(s => s.textContent);
+        const isbn = df("020").flatMap(d => sub(d, "a")).map(isbnFromCode).find(Boolean);
+        if (!isbn) continue;
+        // Buch und Hörbuch nicht verwechseln
+        const extent = df("300").flatMap(d => sub(d, "a")).join(" ");
+        if (/Online-Ressource/i.test(extent)) continue; // Downloads/E-Books überspringen
+        if (isAudioRecord([extent, ...["336", "337", "264"].flatMap(t => df(t).flatMap(d => sub(d, t === "264" ? "b" : "a"))), ...df("245").flatMap(d => sub(d, "b"))].join(" ")) !== wantAudio) continue;
+        const t = titleKey(cleanText(df("245").flatMap(d => sub(d, "a"))[0] || ""));
+        if (t === tk) return isbn;
+        if (!fallback && tk && (t.includes(tk) || tk.includes(t))) fallback = isbn;
+      }
+      if (fallback) return fallback;
+    }
+  } catch (e) { console.warn("DNB-Suche", e); }
+  try {
+    const res = await fetchWithTimeout(`https://openlibrary.org/search.json?title=${encodeURIComponent(title)}${last ? "&author=" + encodeURIComponent(last) : ""}&limit=5&fields=title,isbn`);
+    if (res.ok) {
+      for (const d of (await res.json()).docs || []) {
+        if (titleKey(d.title) !== tk) continue;
+        const isbn = (d.isbn || []).map(isbnFromCode).find(Boolean);
+        if (isbn) return isbn;
+      }
+    }
+  } catch (e) { console.warn("OL-Suche", e); }
+  return null;
+}
+
+async function handleCoverPhoto(file) {
+  if (!localStorage.getItem(GEMINI_KEY_STORE)) {
+    toast("Zuerst unter „Mehr“ den Gemini-Schlüssel eintragen.");
+    showView("more"); $("#gemini-key").focus();
+    return;
+  }
+  const status = $("#photo-status");
+  status.textContent = "Lese das Cover …"; status.classList.remove("hidden");
+  try {
+    const ai = await geminiRequest(await shrinkImage(file));
+    if (!ai.title) { status.textContent = "Auf dem Foto wurde kein Buch erkannt – bitte näher und gerade fotografieren."; return; }
+    const authors = (Array.isArray(ai.authors) ? ai.authors : [ai.authors]).filter(Boolean).join("; ");
+    status.textContent = `Erkannt: „${ai.title}“ – suche Buchdaten …`;
+    let isbn = isbnFromCode(ai.isbn || "") || await findIsbnByTitle(ai.title, authors, ai.format === "hoerbuch");
+    let data = isbn ? await lookupIsbn(isbn) : null;
+    // Gefundene Daten nur nehmen, wenn der Titel wirklich passt
+    if (data && titleKey(data.title) !== titleKey(ai.title) && !titleKey(data.title).includes(titleKey(ai.title))) data = null;
+    if (!data) {
+      data = {
+        title: ai.title, subtitle: ai.subtitle, authors, publisher: ai.publisher,
+        series: ai.series, series_no: ai.series_no, language: ai.language,
+        format: ai.format === "hoerbuch" ? "hoerbuch" : "buch",
+        category: CATEGORIES.includes(ai.category) ? ai.category : "", source: "hand",
+      };
+    } else if (CATEGORIES.includes(ai.category) && ai.category !== "Sonstiges") {
+      data.category = ai.category; // die KI kennt das Buch meist besser als die Katalog-Schlagworte
+    }
+    data.location = $("#default-loc").value;
+    status.classList.add("hidden");
+    openSheet(data, true);
+    if (data.source === "hand") toast("Nur vom Foto gelesen – bitte kurz prüfen.");
+  } catch (e) {
+    status.textContent = e.message === "NOKEY" ? "Kein Gemini-Schlüssel eingetragen." : e.message;
+  }
 }
 
 /* ---------- 7. Automatische Kategorie ---------- */
@@ -856,7 +1010,25 @@ function wireUi() {
     $("#isbn-input").value = "";
     await handleIsbn(isbn, false);
   };
-  $("#btn-manual").onclick = () => openSheet({ format: "buch", location: $("#default-loc").value, source: "hand" }, true);
+  $("#photo-input").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) handleCoverPhoto(f); };
+  const showGeminiState = () => {
+    const k = localStorage.getItem(GEMINI_KEY_STORE);
+    $("#gemini-status").textContent = k ? `✓ Schlüssel gespeichert (…${k.slice(-4)})` + (localStorage.getItem(GEMINI_MODEL_STORE) ? ` · Modell ${localStorage.getItem(GEMINI_MODEL_STORE)}` : "") : "Noch kein Schlüssel eingetragen.";
+  };
+  showGeminiState();
+  $("#btn-gemini-save").onclick = async () => {
+    const key = $("#gemini-key").value.trim();
+    if (!key) { localStorage.removeItem(GEMINI_KEY_STORE); localStorage.removeItem(GEMINI_MODEL_STORE); showGeminiState(); return; }
+    $("#gemini-status").textContent = "Prüfe Schlüssel …";
+    try {
+      const model = await pickGeminiModel(key);
+      localStorage.setItem(GEMINI_KEY_STORE, key);
+      localStorage.setItem(GEMINI_MODEL_STORE, model);
+      $("#gemini-key").value = "";
+      showGeminiState();
+    } catch (e) { $("#gemini-status").textContent = "✗ " + e.message; }
+  };
+  $("#btn-manual").onclick =() => openSheet({ format: "buch", location: $("#default-loc").value, source: "hand" }, true);
 
   $("#audible-file").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importAudible(f); };
   $("#restore-file").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) restoreJson(f); };

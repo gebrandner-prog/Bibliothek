@@ -118,6 +118,11 @@
       </form>
     </div>
 
+    <label class="btn wide file-btn photo-btn">📷 Cover fotografieren
+      <input type="file" id="photo-input" accept="image/*" capture="environment">
+    </label>
+    <p id="photo-status" class="small center hidden"></p>
+
     <button id="btn-manual" class="btn ghost wide">Ohne ISBN von Hand erfassen</button>
 
     <div id="recent-wrap" class="hidden">
@@ -140,6 +145,16 @@
         <input type="file" id="audible-file" accept=".tsv,.csv,.json,.txt,text/*,application/json">
       </label>
       <p id="audible-result" class="small"></p>
+    </div>
+
+    <div class="card">
+      <strong>Cover-Erkennung (Google Gemini)</strong>
+      <p class="muted small">Für Bücher ohne Barcode: Ein Foto vom Cover wird von Gemini gelesen. Dafür einmal pro Gerät deinen Gemini-API-Schlüssel eintragen – er bleibt nur auf diesem Gerät gespeichert.</p>
+      <div class="row">
+        <input type="password" id="gemini-key" placeholder="AIza…" autocomplete="off" spellcheck="false">
+        <button id="btn-gemini-save" class="btn primary">Prüfen</button>
+      </div>
+      <p id="gemini-status" class="small"></p>
     </div>
 
     <div class="card">

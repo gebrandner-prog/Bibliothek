@@ -75,6 +75,13 @@ Falls Audible die Anmeldung irgendwann nicht mehr akzeptiert: `~/.audible/biblio
 
 ---
 
+## Cover-Foto-Erkennung (für Bücher ohne Barcode)
+
+1. Einen Gemini-API-Schlüssel besorgen: **aistudio.google.com → Get API key** (kostenlos; derselbe Schlüssel wie fürs Bild-Plugin geht auch).
+2. Empfohlen: In der Google Cloud Console den Schlüssel auf die Website `https://gebrandner-prog.github.io/*` und die „Generative Language API“ beschränken.
+3. In der App: **Mehr → Cover-Erkennung → Schlüssel einfügen → Prüfen**. Das einmal **pro Gerät** (iPhone und Mac getrennt) – der Schlüssel bleibt nur auf dem Gerät, nicht in der Datenbank und nicht auf GitHub.
+4. **Erfassen → 📷 Cover fotografieren**: Gemini liest Titel und Autor, die App sucht dazu die Buchdaten (DNB/Open Library). Immer kurz prüfen und „Sichern“.
+
 ## Bedienung im Alltag
 
 - **Erfassen → Barcode scannen**: ISBN scannen, Daten prüfen, „Sichern“.

@@ -203,3 +203,5 @@ select { appearance: none; -webkit-appearance: none; padding-right: 26px;
 @media (min-width: 700px) {
   .filters { grid-template-columns: repeat(4, 1fr); }
 }
+.photo-btn { background: var(--paper); border-color: var(--accent); color: var(--accent); margin-bottom: 4px; }
+#photo-status { margin: 6px 4px 10px; color: var(--muted); }
