@@ -8,6 +8,8 @@ on:
   schedule:
     - cron: "17 5 */3 * *"   # alle 3 Tage um 05:17 UTC
   workflow_dispatch:          # „Run workflow“-Knopf zum Testen
+  push:                       # Testlauf, wenn diese Datei geändert wird
+    paths: [".github/workflows/wachhalter.yml"]
 
 permissions:
   contents: write
