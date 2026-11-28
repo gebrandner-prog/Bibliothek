@@ -1,0 +1,43 @@
+# Wachhalter: Das kostenlose Supabase-Projekt pausiert nach 7 Tagen ohne Nutzung.
+# Dieser Ablauf fragt alle 3 Tage kurz die Datenbank an, damit das nicht passiert.
+# Zusätzlich schreibt er einmal im Monat eine kleine Datei ins Repo, weil GitHub
+# zeitgesteuerte Abläufe sonst nach 60 Tagen ohne Änderungen abschaltet.
+name: Wachhalter
+
+on:
+  schedule:
+    - cron: "17 5 */3 * *"   # alle 3 Tage um 05:17 UTC
+  workflow_dispatch:          # „Run workflow“-Knopf zum Testen
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Supabase anpingen
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://teapmymbbgoeiasygibi.supabase.co/rest/v1/books?select=id&limit=1" \
+            -H "apikey: sb_publishable_QIND4ECiG5_I9BaA4-auGQ_rHjQH2M-")
+          echo "Antwort der Datenbank: $code"
+          # 401 heißt: Datenbank hat geantwortet, ohne Anmeldung gibt es aber keine Daten – passt.
+          if [ "$code" != "401" ] && [ "$code" != "200" ]; then
+            echo "::error::Supabase antwortet nicht wie erwartet (evtl. pausiert)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+
+      - name: Repo aktiv halten (einmal im Monat)
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%-d)" -le 3 ]; then
+            date -u > .wachhalter
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .wachhalter
+            git commit -m "Wachhalter: Repo aktiv halten" && git push || true
+          fi
