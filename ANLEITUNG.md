@@ -61,27 +61,17 @@ Am iPhone dann:
 
 ## Audible-Bibliothek importieren
 
-Audible bietet keinen offiziellen Export – dafür gibt es das freie Programm **audible-cli**.
+Einmal eingerichtet (28.11.2026): Die Audible-Anmeldung liegt in `~/.audible/bibliothek-auth.json`.
 
-Einmalig im Terminal am Mac:
-
-```bash
-python3 -m pip install audible-cli
-```
+Neue Hörbücher nachholen – im Terminal:
 
 ```bash
-audible quickstart
+python3 "/Users/gerhardbrandner/Claude/Claude Projekte/Bibliothek/tools/audible_export.py"
 ```
 
-Beim `quickstart` fragt das Programm u. a. nach dem Land (**de**) und öffnet die Audible-Anmeldung – dort meldest **du** dich mit deinem Amazon-/Audible-Konto an. Claude gibt keine Zugangsdaten ein.
+Das legt `audible-bibliothek.json` auf den Schreibtisch. In der App: **Mehr → Audible-Bibliothek importieren → Datei wählen**. Schon vorhandene Hörbücher werden übersprungen.
 
-Danach (auch später für neue Hörbücher):
-
-```bash
-audible library export --output ~/Desktop/audible-bibliothek.tsv
-```
-
-In der App: **Mehr → Audible-Bibliothek importieren → Datei wählen**. Schon vorhandene Hörbücher werden übersprungen.
+Falls Audible die Anmeldung irgendwann nicht mehr akzeptiert: `~/.audible/bibliothek-auth.json` löschen und das Skript erneut starten – es zeigt dann eine Anmelde-Adresse; nach dem Login die Adresse der Seite „Seite wurde nicht gefunden“ mit `tools/adresse_uebergeben.sh` übergeben.
 
 ---
 
