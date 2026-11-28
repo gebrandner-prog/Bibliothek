@@ -687,7 +687,7 @@ function shrinkImage(file, max = 1200, quality = 0.85) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function geminiRequest(base64) {
+async function geminiRequest(base64, customPrompt) {
   const key = localStorage.getItem(GEMINI_KEY_STORE);
   if (!key) throw new Error("NOKEY");
   let models = storedModels();
@@ -700,7 +700,7 @@ Regeln: Titel so schreiben wie auf dem Cover, aber in normaler Groß-/Kleinschre
 "category" ist genau eine aus: ${CATEGORIES.join(", ")}.
 Unbekanntes leer lassen. Ist kein Buch erkennbar, "title" leer lassen.`;
   const body = JSON.stringify({
-    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
+    contents: [{ parts: [{ text: customPrompt || prompt }, { inline_data: { mime_type: "image/jpeg", data: base64 } }] }],
     generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
   });
 
@@ -733,6 +733,23 @@ Unbekanntes leer lassen. Ist kein Buch erkennbar, "title" leer lassen.`;
   if (lastStatus === 429) throw new Error("Tageslimit bei Google erreicht – später noch einmal versuchen.");
   if (lastStatus === -1) throw new Error("Keine Antwort von Google (Internet?).");
   throw new Error("Google ist gerade überlastet – bitte in einer Minute noch einmal versuchen.");
+}
+
+/** ISBN-Ziffern aus einem Foto lesen (Rückseite, Impressum) – für Bücher ohne Barcode */
+async function readIsbnFromPhoto(file) {
+  if (!localStorage.getItem(GEMINI_KEY_STORE)) { toast("Zuerst unter „Mehr“ den Gemini-Schlüssel eintragen."); return null; }
+  toast("Lese die ISBN vom Foto …");
+  const prompt = `Auf dem Foto steht irgendwo eine ISBN-Nummer (z. B. "ISBN 978-3-442-31446-1" auf der Rückseite oder im Impressum).
+Antworte NUR mit JSON: {"isbn":"","alle":[""]}
+"isbn": die ISBN des Buches nur als Ziffern (bei ISBN-10 darf am Ende X stehen), ohne Bindestriche und Leerzeichen.
+"alle": alle ISBN-Nummern, die auf dem Foto zu sehen sind. Keine erfinden – wenn keine lesbar ist, leer lassen.`;
+  try {
+    const r = await geminiRequest(await shrinkImage(file, 1600, 0.9), prompt);
+    const cands = [r.isbn, ...(Array.isArray(r.alle) ? r.alle : [])].filter(Boolean);
+    const isbn = cands.map(isbnFromCode).find(Boolean);
+    if (!isbn) { toast(cands.length ? `Gelesen: ${cands[0]} – das ist keine gültige ISBN. Bitte näher fotografieren.` : "Keine ISBN auf dem Foto gefunden."); return null; }
+    return isbn;
+  } catch (e) { toast(e.message === "NOKEY" ? "Kein Gemini-Schlüssel eingetragen." : e.message); return null; }
 }
 
 /** ISBN zu Titel/Autor suchen: zuerst DNB, dann Open Library */
@@ -1136,6 +1153,16 @@ function wireUi() {
   $('#book-form [name="format"]').onchange = updateFormatFields;
   $('#book-form [name="isbn"]').addEventListener("change", e => fillFromIsbn(e.target.value));
   $("#btn-isbn-scan").onclick = () => openScanner(isbn => { $('#book-form [name="isbn"]').value = isbn; fillFromIsbn(isbn); });
+  $("#isbn-photo").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const isbn = await readIsbnFromPhoto(f);
+    if (isbn && editing) { $('#book-form [name="isbn"]').value = isbn; fillFromIsbn(isbn); }
+  };
+  $("#isbn-photo-add").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const isbn = await readIsbnFromPhoto(f);
+    if (isbn) await handleIsbn(isbn, false);
+  };
   $("#book-form").onsubmit = e => { e.preventDefault(); saveSheet(); };
 
   $("#btn-scan").onclick = openScanner;
@@ -1179,5 +1206,26 @@ function wireUi() {
     if (e.key === "Escape") { if (!$("#scanner").classList.contains("hidden")) closeScanner(); else closeSheet(); }
   });
 }
+
+/* ---------- Neue Version erkennen ---------- */
+// GitHub Pages und das iPhone halten alte Dateien eine Weile fest. Die App fragt deshalb
+// version.json ab und bietet bei einer neuen Version das Aktualisieren an.
+const APP_VERSION = 6;
+async function checkForUpdate() {
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (v > APP_VERSION && !$(".update-bar")) {
+      const bar = document.createElement("div");
+      bar.className = "update-bar";
+      bar.innerHTML = "<span>Neue Version verfügbar</span><button>Aktualisieren</button>";
+      bar.querySelector("button").onclick = () => location.replace(location.pathname + "?v=" + v);
+      document.body.appendChild(bar);
+    }
+  } catch (_) {}
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+checkForUpdate();
 
 start();

@@ -245,3 +245,9 @@ body.sheet-open { overflow: hidden; }
 .icon-btn { flex: none; width: 48px; border-radius: 11px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent); cursor: pointer; }
 .icon-btn svg { width: 24px; height: 24px; }
 .isbn-hint { font-size: 13px; color: var(--accent); margin: -4px 2px 0; }
+
+.isbn-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: -4px; }
+.small-btn { font-size: 15px; padding: 10px 8px; min-height: 44px; color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.update-bar { position: fixed; left: 12px; right: 12px; top: calc(10px + var(--safe-t)); z-index: 50; background: var(--accent); color: #fff;
+  border-radius: 14px; padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.2); font-size: 15px; }
+.update-bar button { background: #fff; color: var(--accent); border: 0; border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 700; }
