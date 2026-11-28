@@ -394,6 +394,37 @@ async function quickChange(field, value) {
   } catch (e) { toast(dbError(e)); }
 }
 
+/** Im Formular eingetragene/gescannte ISBN: Buchdaten holen und leere Felder + Cover ergänzen */
+async function fillFromIsbn(raw) {
+  if (!editing) return;
+  const isbn = isbnFromCode(raw);
+  const f = $("#book-form");
+  if (!isbn) { if (String(raw).replace(/\D/g, "").length >= 10) toast("Die ISBN stimmt nicht – bitte prüfen."); return; }
+  f.elements.isbn.value = isbn;
+  if (editing.lastIsbnLookup === isbn) return;
+  editing.lastIsbnLookup = isbn;
+  const other = books.find(b => b.isbn === isbn && b.id !== editing.id);
+  if (other) toast(`Achtung: Diese ISBN hast du schon („${other.title}“).`);
+  toast("Suche Buchdaten zur ISBN …");
+  let data = null;
+  try { data = await lookupIsbn(isbn); } catch (_) {}
+  if (!editing) return;
+  if (!data) { toast("Zu dieser ISBN wurde nichts gefunden."); return; }
+  let filled = 0;
+  for (const k of ["title", "subtitle", "authors", "publisher", "year", "pages", "series", "series_no", "language"]) {
+    const el = f.elements[k];
+    if (el && !String(el.value).trim() && data[k]) { el.value = data[k]; filled++; }
+  }
+  // Cover ersetzen, wenn keines da ist oder nur das eigene Foto
+  const cur = f.elements.cover_url.value;
+  if (data.cover_url && (!cur || cur.startsWith("data:"))) { f.elements.cover_url.value = data.cover_url; filled++; }
+  if (!editing.data.genres && data.genres) editing.data.genres = data.genres;
+  if (editing.data.source === "hand" || !editing.data.source) editing.data.source = data.source;
+  editing.data.cover_url = f.elements.cover_url.value;
+  $("#sheet-cover").outerHTML = coverHTML({ ...editing.data, title: f.elements.title.value || "?" }, true).replace('<div class="cover', '<div id="sheet-cover" class="cover');
+  toast(filled ? "Buchdaten und Cover ergänzt ✓" : "Daten gefunden – alles war schon ausgefüllt.");
+}
+
 function updateFormatFields() {
   const audio = $('#book-form [name="format"]').value === "hoerbuch";
   $$("#book-form .only-audio").forEach(e => e.classList.toggle("hidden", !audio));
@@ -638,7 +669,7 @@ function storedModels() {
 }
 
 /** Foto verkleinern (spart Zeit und Datenvolumen) → JPEG als Base64 */
-function shrinkImage(file, max = 1200) {
+function shrinkImage(file, max = 1200, quality = 0.85) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -647,7 +678,7 @@ function shrinkImage(file, max = 1200) {
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+      resolve(c.toDataURL("image/jpeg", quality).split(",")[1]);
     };
     img.onerror = () => reject(new Error("Foto konnte nicht gelesen werden."));
     img.src = URL.createObjectURL(file);
@@ -754,6 +785,7 @@ async function handleCoverPhoto(file) {
   status.textContent = "Lese das Cover …"; status.classList.remove("hidden");
   try {
     const ai = await geminiRequest(await shrinkImage(file));
+    const ownCover = "data:image/jpeg;base64," + await shrinkImage(file, 360, 0.72);
     if (!ai.title) { status.textContent = "Auf dem Foto wurde kein Buch erkannt – bitte näher und gerade fotografieren."; return; }
     const authors = (Array.isArray(ai.authors) ? ai.authors : [ai.authors]).filter(Boolean).join("; ");
     status.textContent = `Erkannt: „${ai.title}“ – suche Buchdaten …`;
@@ -771,10 +803,11 @@ async function handleCoverPhoto(file) {
     } else if (CATEGORIES.includes(ai.category) && ai.category !== "Sonstiges") {
       data.category = ai.category; // die KI kennt das Buch meist besser als die Katalog-Schlagworte
     }
+    if (!data.cover_url) data.cover_url = ownCover; // kein Verlags-Cover gefunden → eigenes Foto
     data.location = $("#default-loc").value;
     status.classList.add("hidden");
     openSheet(data, true);
-    if (data.source === "hand") toast("Nur vom Foto gelesen – bitte kurz prüfen.");
+    if (data.source === "hand") toast("Nur vom Foto gelesen – ISBN nachtragen ergänzt Daten und Cover.");
   } catch (e) {
     status.textContent = e.message === "NOKEY" ? "Kein Gemini-Schlüssel eingetragen." : e.message;
   }
@@ -805,6 +838,7 @@ function categorize(b) {
 
 /* ---------- 8. Scanner & Schnellerfassung ---------- */
 let qr = null, scanning = false, lastCode = "", lastCodeAt = 0, busy = false;
+let scanCallback = null; // gesetzt, wenn nur eine ISBN fürs Formular gescannt wird
 const recent = [];
 
 function addRecent(item) {
@@ -824,11 +858,12 @@ function scanMsg(html, kind) {
   el.innerHTML = html;
 }
 
-async function openScanner() {
+async function openScanner(callback) {
   if (!window.Html5Qrcode) { toast("Scanner konnte nicht geladen werden – Internet prüfen."); return; }
+  scanCallback = typeof callback === "function" ? callback : null;
   $("#scanner").classList.remove("hidden");
   $("#scan-toast").classList.add("hidden");
-  $("#scan-hint").textContent = $("#quick-mode").checked
+  $("#scan-hint").textContent = scanCallback ? "ISBN-Barcode auf der Rückseite scannen" : $("#quick-mode").checked
     ? `Schnellerfassung → ${LOC_LABEL[$("#default-loc").value]}`
     : "Barcode in den Rahmen halten";
   try {
@@ -848,6 +883,7 @@ async function openScanner() {
 
 async function closeScanner() {
   $("#scanner").classList.add("hidden");
+  scanCallback = null;
   if (qr && scanning) { try { await qr.stop(); } catch (_) {} }
   scanning = false;
 }
@@ -859,6 +895,7 @@ async function onScan(code) {
   const isbn = isbnFromCode(code);
   if (!isbn) { scanMsg(`Code ${esc(code)} ist keine Buch-ISBN.`, "err"); return; }
   vibrate(40);
+  if (scanCallback) { const cb = scanCallback; scanCallback = null; await closeScanner(); cb(isbn); return; }
   const quick = $("#quick-mode").checked;
   if (!quick) await closeScanner();
   await handleIsbn(isbn, quick);
@@ -1097,6 +1134,8 @@ function wireUi() {
     quickChange(b.parentElement.id === "seg-loc" ? "location" : "status", b.dataset.v);
   });
   $('#book-form [name="format"]').onchange = updateFormatFields;
+  $('#book-form [name="isbn"]').addEventListener("change", e => fillFromIsbn(e.target.value));
+  $("#btn-isbn-scan").onclick = () => openScanner(isbn => { $('#book-form [name="isbn"]').value = isbn; fillFromIsbn(isbn); });
   $("#book-form").onsubmit = e => { e.preventDefault(); saveSheet(); };
 
   $("#btn-scan").onclick = openScanner;

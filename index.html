@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -278,8 +278,15 @@
           <label>Verlag<input name="publisher"></label>
           <label>Jahr<input name="year" inputmode="numeric"></label>
         </div>
-        <div class="grid2">
-          <label>ISBN<input name="isbn" inputmode="numeric"></label>
+        <div class="isbn-wrap">
+          <label class="isbn-field">ISBN
+            <span class="isbn-row">
+              <input name="isbn" inputmode="numeric" placeholder="nur Ziffern">
+              <button type="button" id="btn-isbn-scan" class="icon-btn" aria-label="ISBN-Barcode scannen">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16 8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </button>
+            </span>
+          </label>
           <label class="only-book">Seiten<input name="pages" inputmode="numeric"></label>
           <label class="only-audio">Länge (Min.)<input name="duration_min" inputmode="numeric"></label>
         </div>
@@ -301,9 +308,9 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=4"></script>
+<script src="config.js?v=5"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
