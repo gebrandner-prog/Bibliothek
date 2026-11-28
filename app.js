@@ -710,8 +710,33 @@ function audibleToBook(r) {
     status: finished ? "gelesen" : pct > 0 ? "lese_gerade" : "ungelesen",
     source: "audible",
   };
-  b.category = categorize(b);
+  b.category = audibleCategory(b.genres) || categorize(b);
   return b;
+}
+
+/** Audible liefert mehrere Kategorie-Pfade („Geschichte > Militär | Liebesromane“).
+    Entscheidend sind die Hauptkategorien – in dieser Rangfolge. */
+const AUDIBLE_ROOTS = [
+  ["Kinder & Jugend", /kinder|jugendlich|children|teen/],
+  ["Krimi & Thriller", /krimi|thriller|mystery/],
+  ["Fantasy & Science-Fiction", /science fiction|fantasy/],
+  ["Biografie & Erinnerungen", /biograf|erinnerung|memoir/],
+  ["Roman", /literatur|belletristik|liebesroman|comedy|humor|romance|fiction/],
+  ["Geschichte & Politik", /geschichte|politik|sozialwiss|history|politic/],
+  ["Wirtschaft & Finanzen", /geld|finanz|business|karriere|money/],
+  ["Psychologie & Ratgeber", /beziehung|persönlichkeit|elternschaft|psycholog|self/],
+  ["Gesundheit & Sport", /gesundheit|wellness|sport|health/],
+  ["Wissenschaft & Technik", /wissenschaft|technik|computer|technolog|science/],
+  ["Reisen, Wandern & Natur", /reise|tourismus|travel|natur/],
+  ["Religion & Philosophie", /religion|spiritual|philosoph/],
+  ["Kunst, Musik & Fotografie", /kunst|musik|unterhaltung|arts/],
+  ["Kochen & Genuss", /essen|trinken|koch|food/],
+];
+function audibleCategory(genres) {
+  const roots = String(genres || "").split("|").map(g => g.split(">")[0].trim().toLowerCase()).filter(Boolean);
+  if (!roots.length) return "";
+  for (const [cat, re] of AUDIBLE_ROOTS) if (roots.some(r => re.test(r))) return cat;
+  return "Sonstiges";
 }
 
 async function importAudible(file) {
