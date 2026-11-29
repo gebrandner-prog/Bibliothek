@@ -1295,7 +1295,7 @@ function wireUi() {
 /* ---------- Neue Version erkennen ---------- */
 // GitHub Pages und das iPhone halten alte Dateien eine Weile fest. Die App fragt deshalb
 // version.json ab und bietet bei einer neuen Version das Aktualisieren an.
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 async function checkForUpdate() {
   try {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
@@ -1311,6 +1311,7 @@ async function checkForUpdate() {
   } catch (_) {}
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+document.getElementById("app-version").textContent = "App-Version " + APP_VERSION;
 checkForUpdate();
 
 start();
