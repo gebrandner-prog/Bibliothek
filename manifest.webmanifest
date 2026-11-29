@@ -1,7 +1,7 @@
 {
   "name": "Bibliothek",
   "short_name": "Bibliothek",
-  "start_url": "./",
+  "start_url": "./Bibliothek.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f4efe6",

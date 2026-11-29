@@ -6,7 +6,7 @@ Bücher und Hörbücher verwalten: per Barcode erfassen, suchen, Standort (Wohnz
 
 | Datei | Wofür |
 |---|---|
-| `index.html`, `style.css`, `app.js` | die App |
+| `Bibliothek.html`, `style.css`, `app.js` | die App (`index.html` leitet nur dorthin weiter) |
 | `config.js` | Verbindung zu Supabase (2 Werte eintragen) |
 | `supabase/schema.sql` | legt die Datenbank-Tabelle an |
 | `icon-*.png`, `manifest.webmanifest` | App-Symbol fürs iPhone |
