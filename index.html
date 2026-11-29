@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -205,10 +205,16 @@
 <!-- ================= Scanner ================= -->
 <div id="scanner" class="scanner hidden">
   <div id="reader"></div>
+  <div id="scanfile-tmp" hidden></div>
   <div class="scanner-ui">
     <p id="scan-hint">Barcode in den Rahmen halten</p>
     <div id="scan-toast" class="scan-toast hidden"></div>
-    <button id="btn-scan-close" class="btn wide">Fertig</button>
+    <div class="scan-buttons">
+      <label class="btn file-btn scan-photo">📷 Foto machen
+        <input type="file" id="scan-photo" accept="image/*" capture="environment">
+      </label>
+      <button id="btn-scan-close" class="btn">Fertig</button>
+    </div>
   </div>
 </div>
 
@@ -310,9 +316,9 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=6"></script>
+<script src="config.js?v=7"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

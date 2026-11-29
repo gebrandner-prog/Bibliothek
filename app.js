@@ -856,6 +856,7 @@ function categorize(b) {
 /* ---------- 8. Scanner & Schnellerfassung ---------- */
 let qr = null, scanning = false, lastCode = "", lastCodeAt = 0, busy = false;
 let scanCallback = null; // gesetzt, wenn nur eine ISBN fürs Formular gescannt wird
+let scanHelpTimer = null;
 const recent = [];
 
 function addRecent(item) {
@@ -883,14 +884,28 @@ async function openScanner(callback) {
   $("#scan-hint").textContent = scanCallback ? "ISBN-Barcode auf der Rückseite scannen" : $("#quick-mode").checked
     ? `Schnellerfassung → ${LOC_LABEL[$("#default-loc").value]}`
     : "Barcode in den Rahmen halten";
+  await startCamera();
+}
+
+async function startCamera() {
   try {
     const F = window.Html5QrcodeSupportedFormats;
+    // Bewährte ZXing-Erkennung (die eingebaute Browser-Erkennung ist am iPhone unzuverlässig)
     qr = qr || new Html5Qrcode("reader", { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false,
-      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
-    await qr.start({ facingMode: "environment" },
-      { fps: 12, qrbox: (w, h) => ({ width: Math.floor(Math.min(w * 0.85, 360)), height: Math.floor(Math.min(h * 0.3, 170)) }) },
-      onScan, () => {});
+      experimentalFeatures: { useBarCodeDetectorIfSupported: false } });
+    await qr.start({ facingMode: "environment" }, {
+      fps: 10,
+      qrbox: (w, h) => ({ width: Math.floor(Math.min(w * 0.9, 420)), height: Math.floor(Math.min(h * 0.35, 200)) }),
+      disableFlip: true,
+      // höhere Auflösung + Dauerfokus: dünne ISBN-Striche werden sonst am iPhone oft nicht erkannt
+      videoConstraints: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: "continuous" }] },
+    }, onScan, () => {});
     scanning = true;
+    // Nach 12 Sekunden ohne Erfolg einen Tipp zeigen
+    clearTimeout(scanHelpTimer);
+    scanHelpTimer = setTimeout(() => {
+      if (scanning) { $("#scan-hint").innerHTML = '<span class="scan-hint-warn">Klappt nicht? Buch etwas weiter weg halten (ca. 15–20 cm) – oder „Foto machen“.</span>'; }
+    }, 12000);
   } catch (e) {
     console.error(e);
     closeScanner();
@@ -901,6 +916,7 @@ async function openScanner(callback) {
 async function closeScanner() {
   $("#scanner").classList.add("hidden");
   scanCallback = null;
+  clearTimeout(scanHelpTimer);
   if (qr && scanning) { try { await qr.stop(); } catch (_) {} }
   scanning = false;
 }
@@ -912,10 +928,41 @@ async function onScan(code) {
   const isbn = isbnFromCode(code);
   if (!isbn) { scanMsg(`Code ${esc(code)} ist keine Buch-ISBN.`, "err"); return; }
   vibrate(40);
+  clearTimeout(scanHelpTimer);
+  $("#scan-hint").textContent = "Erkannt: " + isbn;
   if (scanCallback) { const cb = scanCallback; scanCallback = null; await closeScanner(); cb(isbn); return; }
   const quick = $("#quick-mode").checked;
   if (!quick) await closeScanner();
   await handleIsbn(isbn, quick);
+}
+
+/** Ausweg im Scanner: Foto machen → erst Barcode im Foto suchen, sonst ISBN-Ziffern per KI lesen */
+async function scanFromPhoto(file) {
+  $("#scan-hint").textContent = "Werte Foto aus …";
+  let code = null;
+  try {
+    if (qr && scanning) { await qr.stop(); scanning = false; }
+    const F = window.Html5QrcodeSupportedFormats;
+    const tmp = new Html5Qrcode("scanfile-tmp", { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false });
+    code = await tmp.scanFile(file, false);
+  } catch (_) { code = null; }
+  let isbn = code ? isbnFromCode(code) : null;
+  if (!isbn && localStorage.getItem(GEMINI_KEY_STORE)) isbn = await readIsbnFromPhoto(file);
+  if (!isbn) {
+    $("#scan-hint").textContent = "Im Foto keine ISBN gefunden – bitte näher und scharf fotografieren.";
+    return;
+  }
+  const cb = scanCallback;
+  const quick = $("#quick-mode").checked && !cb;
+  lastCode = isbn; lastCodeAt = Date.now();
+  if (quick) {
+    $("#scan-hint").textContent = "Erkannt: " + isbn;
+    await handleIsbn(isbn, true);
+    if (!$("#scanner").classList.contains("hidden")) startCamera(); // weiter scannen
+    return;
+  }
+  await closeScanner();
+  if (cb) cb(isbn); else await handleIsbn(isbn, false);
 }
 
 async function handleIsbn(isbn, quick) {
@@ -1167,6 +1214,7 @@ function wireUi() {
 
   $("#btn-scan").onclick = openScanner;
   $("#btn-scan-close").onclick = closeScanner;
+  $("#scan-photo").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) scanFromPhoto(f); };
   $("#quick-mode").onchange = e => localStorage.setItem("bibliothek-quick", e.target.checked ? "1" : "0");
   $("#default-loc").onchange = e => localStorage.setItem("bibliothek-default-loc", e.target.value);
   $("#isbn-form").onsubmit = async e => {
@@ -1210,7 +1258,7 @@ function wireUi() {
 /* ---------- Neue Version erkennen ---------- */
 // GitHub Pages und das iPhone halten alte Dateien eine Weile fest. Die App fragt deshalb
 // version.json ab und bietet bei einer neuen Version das Aktualisieren an.
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 async function checkForUpdate() {
   try {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
