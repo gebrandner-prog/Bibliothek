@@ -888,6 +888,7 @@ async function openScanner(callback) {
 }
 
 async function startCamera() {
+  if (scanning) return;
   try {
     const F = window.Html5QrcodeSupportedFormats;
     // Bewährte ZXing-Erkennung (die eingebaute Browser-Erkennung ist am iPhone unzuverlässig)
@@ -904,7 +905,10 @@ async function startCamera() {
     // Nach 12 Sekunden ohne Erfolg einen Tipp zeigen
     clearTimeout(scanHelpTimer);
     scanHelpTimer = setTimeout(() => {
-      if (scanning) { $("#scan-hint").innerHTML = '<span class="scan-hint-warn">Klappt nicht? Buch etwas weiter weg halten (ca. 15–20 cm) – oder „Foto machen“.</span>'; }
+      if (scanning) {
+        $("#scan-hint").innerHTML = '<span class="scan-hint-warn">Noch kein Barcode erkannt.</span>';
+        scanMsg("Der Barcode ist nicht lesbar. Tipps: Buch 15–20 cm entfernt halten, Licht ohne Spiegelung – oder „📷 Foto machen“ tippen.", "err");
+      }
     }, 12000);
   } catch (e) {
     console.error(e);
@@ -917,7 +921,7 @@ async function closeScanner() {
   $("#scanner").classList.add("hidden");
   scanCallback = null;
   clearTimeout(scanHelpTimer);
-  if (qr && scanning) { try { await qr.stop(); } catch (_) {} }
+  if (qr && scanning) { try { await withTimeout(qr.stop(), 1500); } catch (_) {} }
   scanning = false;
 }
 
@@ -926,7 +930,7 @@ async function onScan(code) {
   if (busy || (code === lastCode && now - lastCodeAt < 5000)) return;
   lastCode = code; lastCodeAt = now;
   const isbn = isbnFromCode(code);
-  if (!isbn) { scanMsg(`Code ${esc(code)} ist keine Buch-ISBN.`, "err"); return; }
+  if (!isbn) { scanError(`Barcode gelesen (${esc(code)}), aber das ist keine ISBN – z. B. ein Preis- oder Händlercode. „Foto machen“ und die ISBN-Nummer im Buch fotografieren.`); return; }
   vibrate(40);
   clearTimeout(scanHelpTimer);
   $("#scan-hint").textContent = "Erkannt: " + isbn;
@@ -936,33 +940,66 @@ async function onScan(code) {
   await handleIsbn(isbn, quick);
 }
 
+/** Promise mit Zeitlimit – damit nichts endlos hängt (iPhone-Kamera bleibt manchmal stecken) */
+function withTimeout(promise, ms, fallback = null) {
+  return Promise.race([promise, new Promise(r => setTimeout(() => r(fallback), ms))]);
+}
+
+/** Foto in handliche Größe bringen (iPhone-Fotos sind 12+ Megapixel) */
+async function photoToBlob(file, max = 1800) {
+  const b64 = await shrinkImage(file, max, 0.92);
+  const bin = atob(b64); const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new File([arr], "foto.jpg", { type: "image/jpeg" });
+}
+
+function scanError(text) {
+  scanMsg(text, "err");
+  $("#scan-hint").textContent = "Nochmal versuchen – oder „Fertig“";
+  vibrate([80, 60, 80]);
+}
+
 /** Ausweg im Scanner: Foto machen → erst Barcode im Foto suchen, sonst ISBN-Ziffern per KI lesen */
 async function scanFromPhoto(file) {
   $("#scan-hint").textContent = "Werte Foto aus …";
-  let code = null;
+  scanMsg("Foto wird ausgewertet …");
   try {
-    if (qr && scanning) { await qr.stop(); scanning = false; }
-    const F = window.Html5QrcodeSupportedFormats;
-    const tmp = new Html5Qrcode("scanfile-tmp", { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false });
-    code = await tmp.scanFile(file, false);
-  } catch (_) { code = null; }
-  let isbn = code ? isbnFromCode(code) : null;
-  if (!isbn && localStorage.getItem(GEMINI_KEY_STORE)) isbn = await readIsbnFromPhoto(file);
-  if (!isbn) {
-    $("#scan-hint").textContent = "Im Foto keine ISBN gefunden – bitte näher und scharf fotografieren.";
-    return;
+    // Live-Kamera anhalten – mit Zeitlimit, falls sie nach dem Fotografieren hängt
+    if (qr && scanning) { await withTimeout(qr.stop().catch(() => {}), 1500); scanning = false; }
+    const img = await photoToBlob(file).catch(() => file);
+    let code = null;
+    try {
+      const F = window.Html5QrcodeSupportedFormats;
+      const tmp = new Html5Qrcode("scanfile-tmp", { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false });
+      code = await withTimeout(tmp.scanFile(img, false), 8000);
+    } catch (_) { code = null; }
+    let isbn = code ? isbnFromCode(code) : null;
+    if (!isbn && localStorage.getItem(GEMINI_KEY_STORE)) {
+      scanMsg("Kein Barcode im Foto – lese die ISBN-Ziffern …");
+      isbn = await withTimeout(readIsbnFromPhoto(file), 60000);
+    }
+    if (!isbn) {
+      scanError(code
+        ? `Barcode gelesen (${esc(code)}), aber das ist keine ISBN. Bitte die ISBN-Nummer im Buch fotografieren (meist Rückseite oder Impressum).`
+        : "Im Foto war keine ISBN lesbar. Tipp: Barcode bzw. ISBN-Nummer formatfüllend und scharf fotografieren.");
+      if (!$("#scanner").classList.contains("hidden")) startCamera();
+      return;
+    }
+    const cb = scanCallback;
+    const quick = $("#quick-mode").checked && !cb;
+    lastCode = isbn; lastCodeAt = Date.now();
+    if (quick) {
+      $("#scan-hint").textContent = "Erkannt: " + isbn;
+      await handleIsbn(isbn, true);
+      if (!$("#scanner").classList.contains("hidden")) startCamera(); // weiter scannen
+      return;
+    }
+    await closeScanner();
+    if (cb) cb(isbn); else await handleIsbn(isbn, false);
+  } catch (e) {
+    console.error(e);
+    scanError("Das Foto konnte nicht ausgewertet werden: " + esc(e.message || e));
   }
-  const cb = scanCallback;
-  const quick = $("#quick-mode").checked && !cb;
-  lastCode = isbn; lastCodeAt = Date.now();
-  if (quick) {
-    $("#scan-hint").textContent = "Erkannt: " + isbn;
-    await handleIsbn(isbn, true);
-    if (!$("#scanner").classList.contains("hidden")) startCamera(); // weiter scannen
-    return;
-  }
-  await closeScanner();
-  if (cb) cb(isbn); else await handleIsbn(isbn, false);
 }
 
 async function handleIsbn(isbn, quick) {
@@ -1258,7 +1295,7 @@ function wireUi() {
 /* ---------- Neue Version erkennen ---------- */
 // GitHub Pages und das iPhone halten alte Dateien eine Weile fest. Die App fragt deshalb
 // version.json ab und bietet bei einer neuen Version das Aktualisieren an.
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 async function checkForUpdate() {
   try {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
