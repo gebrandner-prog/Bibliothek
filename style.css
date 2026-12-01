@@ -209,6 +209,8 @@ body.sheet-open { overflow: hidden; }
 .seg button[data-v="wohnzimmer"].on { background: var(--wohn); border-color: var(--wohn); }
 .seg button[data-v="abstellraum"].on { background: var(--abst); border-color: var(--abst); }
 .seg button[data-v="audible"].on { background: var(--aud); border-color: var(--aud); }
+#seg-loc { gap: 4px; }
+#seg-loc button { flex: 1 1 auto; min-width: 0; font-size: 13.5px; padding: 10px 2px; }
 
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 0; margin: 0 0 10px; background: var(--paper);
   border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

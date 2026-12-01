@@ -75,6 +75,18 @@ Falls Audible die Anmeldung irgendwann nicht mehr akzeptiert: `~/.audible/biblio
 
 ---
 
+## Kindle-Bibliothek importieren
+
+Die Kindle-App auf dem Mac kennt alle gekauften Kindle-Bücher – ohne extra Anmeldung. Kindle-App kurz öffnen (damit neue Käufe abgeglichen werden), dann im Terminal:
+
+```bash
+python3 "/Users/gerhardbrandner/Claude/Claude Projekte/Bibliothek/tools/kindle_export.py"
+```
+
+Das legt `kindle-bibliothek.json` auf den Schreibtisch. In der App: **Mehr → Audible / Kindle importieren → Datei wählen**. Die Bücher landen als E-Book am Standort **Kindle**; schon vorhandene werden übersprungen. Wörterbücher, Zeitschriften und eigene Dokumente bleiben weg.
+
+---
+
 ## Cover-Foto-Erkennung (für Bücher ohne Barcode)
 
 1. Einen Gemini-API-Schlüssel besorgen: **aistudio.google.com → Get API key** (kostenlos; derselbe Schlüssel wie fürs Bild-Plugin geht auch).

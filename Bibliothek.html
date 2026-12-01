@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 
@@ -62,6 +62,7 @@
       <button class="chip" data-loc="wohnzimmer">Wohnzimmer</button>
       <button class="chip" data-loc="abstellraum">Abstellraum</button>
       <button class="chip" data-loc="audible">Audible</button>
+      <button class="chip" data-loc="digital">Kindle</button>
     </div>
 
     <div class="filters hidden" id="filters">
@@ -147,8 +148,8 @@
     </div>
 
     <div class="card">
-      <strong>Audible-Bibliothek importieren</strong>
-      <p class="muted small">Datei aus <code>audible library export</code> (TSV, CSV oder JSON) wählen. Bereits vorhandene Hörbücher werden übersprungen.</p>
+      <strong>Audible / Kindle importieren</strong>
+      <p class="muted small">Datei <code>audible-bibliothek.json</code> oder <code>kindle-bibliothek.json</code> wählen (am Mac mit den Skripten im Ordner <code>tools</code> erzeugt). Bereits vorhandene Titel werden übersprungen.</p>
       <label class="btn wide file-btn">Datei wählen …
         <input type="file" id="audible-file" accept=".tsv,.csv,.json,.txt,text/*,application/json">
       </label>
@@ -253,6 +254,7 @@
           <button data-v="wohnzimmer">Wohnzimmer</button>
           <button data-v="abstellraum">Abstellraum</button>
           <button data-v="audible">Audible</button>
+          <button data-v="digital">Kindle</button>
         </div>
         <div class="quick-label">Gelesen?</div>
         <div class="seg big" id="seg-status">
@@ -317,9 +319,9 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=10"></script>
+<script src="config.js?v=12"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

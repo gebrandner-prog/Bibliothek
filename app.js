@@ -32,7 +32,7 @@ const CATEGORIES = [
   "Kinder & Jugend",
   "Sonstiges",
 ];
-const LOC_LABEL = { wohnzimmer: "Wohnzimmer", abstellraum: "Abstellraum", audible: "Audible", digital: "Digital" };
+const LOC_LABEL = { wohnzimmer: "Wohnzimmer", abstellraum: "Abstellraum", audible: "Audible", digital: "Kindle" };
 const FORMAT_LABEL = { buch: "Buch", hoerbuch: "Hörbuch", ebook: "E-Book" };
 const STATUS_LABEL = { ungelesen: "Ungelesen", lese_gerade: "Lese gerade", gelesen: "Gelesen" };
 const COLUMNS = ["title", "subtitle", "authors", "narrators", "format", "location", "status", "category",
@@ -85,7 +85,7 @@ function cleanRow(b) {
   }
   if (r.isbn) r.isbn = String(r.isbn).replace(/[^0-9X]/gi, "").toUpperCase() || null;
   r.format = r.format || "buch";
-  r.location = r.location || (r.format === "hoerbuch" ? "audible" : "wohnzimmer");
+  r.location = r.location || (r.format === "hoerbuch" ? "audible" : r.format === "ebook" ? "digital" : "wohnzimmer");
   r.status = r.status || "ungelesen";
   return r;
 }
@@ -355,7 +355,7 @@ function renderSheet() {
     if (!d.category) f.elements.category.value = "";
     updateFormatFields();
   }
-  const src = { dnb: "Deutsche Nationalbibliothek", openlibrary: "Open Library", google: "Google Books", audible: "Audible", hand: "von Hand" }[d.source] || "";
+  const src = { dnb: "Deutsche Nationalbibliothek", openlibrary: "Open Library", google: "Google Books", audible: "Audible", kindle: "Kindle", hand: "von Hand" }[d.source] || "";
   $("#sheet-meta").textContent = [src && "Daten: " + src, d.created_at && "erfasst am " + new Date(d.created_at).toLocaleDateString("de-AT")].filter(Boolean).join(" · ");
 }
 
@@ -1093,6 +1093,56 @@ function audibleToBook(r) {
   return b;
 }
 
+/** Kindle-Export (tools/kindle_export.py) → Buch-Datensatz */
+function kindleToBook(r) {
+  let title = cleanText(r.title), subtitle = "";
+  const m = title.match(/^(.+?):\s+(.+)$/);  // „Titel: Untertitel“
+  if (m) { title = m[1]; subtitle = m[2].replace(/^Roman$/i, ""); }
+  const b = {
+    title, subtitle,
+    authors: listText(r.authors),
+    asin: String(r.asin || "").trim(),
+    publisher: cleanText(r.publisher),
+    year: String(r.publication_date || "").slice(0, 4),
+    cover_url: r.cover_url || "",
+    genres: (r.bisac || []).join(" | "),
+    format: "ebook", location: "digital",
+    status: r.is_read ? "gelesen" : "ungelesen",
+    source: "kindle",
+  };
+  // Reihe am Ende: „Verblendung (Millennium Trilogie, Band 1)“ → Reihe + Band, Klammer aus dem Titel
+  const SERIES_RE = /\s*\(([^()]+?),?\s+(?:Band\s+)?(\d+)\)\s*$/i;
+  for (const f of ["subtitle", "title"]) {
+    const s2 = b[f].match(SERIES_RE);
+    if (s2) { b.series = s2[1]; b.series_no = s2[2]; b[f] = b[f].replace(SERIES_RE, ""); break; }
+  }
+  b.category = bisacCategory(r.bisac) || categorize(b);
+  return b;
+}
+
+/** BISAC-Codes (Amazon-Warengruppen) → eigene Kategorie. Erster passender Code gewinnt. */
+const BISAC_MAP = [
+  [/^(JUV|JNF|YAF|YAN)/, "Kinder & Jugend"],
+  [/^FIC(022|031|030|006)/, "Krimi & Thriller"],
+  [/^FIC(028|009|010|024)/, "Fantasy & Science-Fiction"],
+  [/^BIO/, "Biografie & Erinnerungen"],
+  [/^(HIS|POL|SOC|LAW)/, "Geschichte & Politik"],
+  [/^(BUS|ECO)/, "Wirtschaft & Finanzen"],
+  [/^(PSY|SEL|FAM|EDU)/, "Psychologie & Ratgeber"],
+  [/^(HEA|SPO|MED)/, "Gesundheit & Sport"],
+  [/^(TRV|NAT|GAR)/, "Reisen, Wandern & Natur"],
+  [/^CKB/, "Kochen & Genuss"],
+  [/^(ART|MUS|PHO|ARC|PER)/, "Kunst, Musik & Fotografie"],
+  [/^(SCI|TEC|COM|MAT)/, "Wissenschaft & Technik"],
+  [/^(REL|PHI|OCC|BIB)/, "Religion & Philosophie"],
+  [/^(FIC|POE|DRA|LCO|HUM|LIT)/, "Roman"],
+];
+function bisacCategory(codes) {
+  codes = (codes || []).filter(c => !/^NON/.test(c));
+  for (const [re, cat] of BISAC_MAP) if (codes.some(c => re.test(c))) return cat;
+  return "";
+}
+
 /** Audible liefert mehrere Kategorie-Pfade („Geschichte > Militär | Liebesromane“).
     Entscheidend sind die Hauptkategorien – in dieser Rangfolge. */
 const AUDIBLE_ROOTS = [
@@ -1126,18 +1176,20 @@ async function importAudible(file) {
     let rows;
     if (/^\s*[\[{]/.test(text)) { const j = JSON.parse(text); rows = Array.isArray(j) ? j : (j.items || j.library || []); }
     else rows = parseDelimited(text);
-    const items = rows.map(audibleToBook).filter(b => b.title);
-    if (!items.length) { out.textContent = "In der Datei wurden keine Hörbücher erkannt."; return; }
+    const isKindle = rows.some(r => r && r.kindle);
+    const what = isKindle ? "Kindle-Bücher" : "Hörbücher";
+    const items = rows.map(isKindle ? kindleToBook : audibleToBook).filter(b => b.title);
+    if (!items.length) { out.textContent = "In der Datei wurden keine Hörbücher oder Kindle-Bücher erkannt."; return; }
     const known = new Set(books.map(b => b.asin).filter(Boolean));
     const fresh = items.filter(b => !b.asin || !known.has(b.asin));
     // auch innerhalb der Datei doppelte ASINs entfernen
     const seen = new Set(); const unique = fresh.filter(b => !b.asin || (!seen.has(b.asin) && seen.add(b.asin)));
-    if (!unique.length) { out.textContent = `Alle ${items.length} Hörbücher sind schon in der Bibliothek.`; return; }
-    if (!confirm(`${unique.length} neue Hörbücher importieren?` + (items.length - unique.length ? ` (${items.length - unique.length} schon vorhanden)` : ""))) { out.textContent = ""; return; }
+    if (!unique.length) { out.textContent = `Alle ${items.length} ${what} sind schon in der Bibliothek.`; return; }
+    if (!confirm(`${unique.length} neue ${what} importieren?` + (items.length - unique.length ? ` (${items.length - unique.length} schon vorhanden)` : ""))) { out.textContent = ""; return; }
     out.textContent = "Importiere …";
     const rowsIn = await store.insertMany(unique);
     books.push(...rowsIn); renderList();
-    out.textContent = `✓ ${rowsIn.length} Hörbücher importiert.` + (items.length - unique.length ? ` ${items.length - unique.length} waren schon da.` : "");
+    out.textContent = `✓ ${rowsIn.length} ${what} importiert.` + (items.length - unique.length ? ` ${items.length - unique.length} waren schon da.` : "");
   } catch (e) { out.textContent = dbError(e); }
 }
 
@@ -1295,7 +1347,7 @@ function wireUi() {
 /* ---------- Neue Version erkennen ---------- */
 // GitHub Pages und das iPhone halten alte Dateien eine Weile fest. Die App fragt deshalb
 // version.json ab und bietet bei einer neuen Version das Aktualisieren an.
-const APP_VERSION = 10;
+const APP_VERSION = 12;
 async function checkForUpdate() {
   try {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
